@@ -1,53 +1,20 @@
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Download the Unity project ZIP attached to the release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.release.outputs.tag }}
-        run: |
           set -euo pipefail
           mkdir -p input
           gh release download "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --pattern '*.zip' \
+            --pattern 'NoSignal_0.7_GitHub_EXE_Setup.zip' \
             --dir input
 
-          mapfile -t ZIP_FILES < <(find input -maxdepth 1 -type f -iname '*.zip' -print)
-          if [[ ${#ZIP_FILES[@]} -ne 1 ]]; then
-            echo "Expected exactly one ZIP project asset in release $RELEASE_TAG. Found ${#ZIP_FILES[@]}:"
-            find input -maxdepth 1 -type f -printf '%f\n' || true
-            echo "Keep one full Unity project ZIP attached to this release, then run this workflow again."
-            exit 1
-          fi
-
+          ZIP_PATH="input/NoSignal_0.7_GitHub_EXE_Setup.zip"
+          test -s "$ZIP_PATH"
           mkdir -p input/unpacked
-          unzip -q "${ZIP_FILES[0]}" -d input/unpacked
+          unzip -q "$ZIP_PATH" -d input/unpacked
 
-          mapfile -t VERSION_FILES < <(find input/unpacked -type f -path '*/ProjectSettings/ProjectVersion.txt' -print)
-          if [[ ${#VERSION_FILES[@]} -ne 1 ]]; then
-            echo "Could not identify exactly one Unity project in the ZIP. ProjectVersion.txt files found: ${#VERSION_FILES[@]}"
-            find input/unpacked -maxdepth 5 -type f -name ProjectVersion.txt -print || true
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$(dirname "${VERSION_FILES[0]}")")"
+          PROJECT_DIR="input/unpacked/NoSignal"
+          test -f "$PROJECT_DIR/ProjectSettings/ProjectVersion.txt"
+          test -f "$PROJECT_DIR/Packages/manifest.json"
+          test -f "$PROJECT_DIR/Assets/Scripts/Editor/BuildScript.cs"
           echo "PROJECT_PATH=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Using Unity project at: $PROJECT_DIR"
-
-          # The source package stores this large PNG as two parts so it can be
-          # handled by browser-based GitHub uploads. Reassemble it before Unity imports Assets.
-          NORMAL_MAP="$PROJECT_DIR/Assets/Resources/Creatures/Zombie/monster_LP_DefaultMaterial_Normal.png"
-          if [[ -f "$NORMAL_MAP.part01" || -f "$NORMAL_MAP.part02" ]]; then
-            if [[ ! -f "$NORMAL_MAP.part01" || ! -f "$NORMAL_MAP.part02" ]]; then
-              echo "The split Zombie normal-map texture is incomplete. Both .part01 and .part02 are required."
-              exit 1
-            fi
-            cat "$NORMAL_MAP.part01" "$NORMAL_MAP.part02" > "$NORMAL_MAP"
-            rm "$NORMAL_MAP.part01" "$NORMAL_MAP.part02"
-          fi
 
       - name: Build the Windows game with Unity
         uses: game-ci/unity-builder@v4
@@ -56,7 +23,7 @@
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          projectPath: ${{ env.PROJECT_PATH }}
+          projectPath: input/unpacked/NoSignal
           unityVersion: auto
           targetPlatform: StandaloneWindows64
           buildName: NoSignal
@@ -70,7 +37,7 @@
           EXE_PATH="$PROJECT_PATH/build/Windows/NoSignal.exe"
           if [[ ! -f "$EXE_PATH" ]]; then
             echo "NoSignal.exe was not found at: $EXE_PATH"
-            find "$PROJECT_PATH" -maxdepth 7 -type f -iname '*.exe' -print || true
+            find "$PROJECT_PATH" -maxdepth 8 -type f -iname '*.exe' -print || true
             exit 1
           fi
           OUTPUT_DIR="$(dirname "$EXE_PATH")"
