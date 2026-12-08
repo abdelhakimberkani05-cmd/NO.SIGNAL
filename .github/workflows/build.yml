@@ -1,14 +1,15 @@
+          test -f "$PROJECT_DIR/Packages/manifest.json"
           test -f "$PROJECT_DIR/Assets/Scripts/Editor/BuildScript.cs"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Build the Windows game with Unity
         uses: game-ci/unity-builder@v4
         env:
-          UNITY_LICENSE: "${{ secrets.UNITY_LICENSE }}"
-          UNITY_EMAIL: "${{ secrets.UNITY_EMAIL }}"
-          UNITY_PASSWORD: "${{ secrets.UNITY_PASSWORD }}"
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          projectPath: source/unpacked/NoSignal
+          projectPath: input/unpacked/NoSignal
           unityVersion: auto
           targetPlatform: StandaloneWindows64
           buildMethod: BuildScript.BuildWindows
@@ -40,7 +41,7 @@
       - name: Attach the Windows build to Release v0.7.0
         shell: bash
         env:
-          GH_TOKEN: "${{ github.token }}"
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release upload v0.7.0 \
