@@ -1,3 +1,4 @@
+test -f "$PROJECT_DIR/ProjectSettings/ProjectVersion.txt"
           test -f "$PROJECT_DIR/Packages/manifest.json"
           test -f "$PROJECT_DIR/Assets/Scripts/Editor/BuildScript.cs"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
@@ -12,22 +13,23 @@
           projectPath: input/unpacked/NoSignal
           unityVersion: auto
           targetPlatform: StandaloneWindows64
+          buildName: NoSignal
+          buildsPath: build
           buildMethod: BuildScript.BuildWindows
 
       - name: Package the Windows game
         shell: bash
         run: |
           set -euo pipefail
-          BUILD_DIR="$PROJECT_DIR/build/Windows"
-          EXE_PATH="$BUILD_DIR/NoSignal.exe"
-
-          if [[ ! -f "$EXE_PATH" ]]; then
-            echo "NoSignal.exe was not found at $EXE_PATH"
-            find "$PROJECT_DIR" -type f -iname '*.exe' -print || true
+          EXE_PATH="$(find "$PROJECT_DIR" -type f -iname 'NoSignal.exe' -print -quit)"
+          if [[ -z "$EXE_PATH" ]]; then
+            echo 'NoSignal.exe was not found after the Unity build.'
+            find "$PROJECT_DIR" -maxdepth 8 -type f -iname '*.exe' -print || true
             exit 1
           fi
 
-          (cd "$BUILD_DIR" && zip -qr "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip" .)
+          OUTPUT_DIR="$(dirname "$EXE_PATH")"
+          (cd "$OUTPUT_DIR" && zip -qr "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip" .)
           test -s "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip"
 
       - name: Upload the Windows build as an Actions artifact
@@ -42,9 +44,10 @@
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v0.7.0
         run: |
           set -euo pipefail
-          gh release upload v0.7.0 \
+          gh release upload "$RELEASE_TAG" \
             NoSignal-Windows-x64.zip \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
