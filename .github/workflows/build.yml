@@ -69,7 +69,7 @@ jobs:
           targetPlatform: StandaloneWindows64
           buildMethod: BuildScript.BuildWindows
           versioning: Custom
-          version: 0.7.0
+          version: '0.7.0'
 
       - name: Package the Windows game
         shell: bash
