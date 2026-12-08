@@ -1,0 +1,102 @@
+name: Build NoSignal Windows EXE from Release ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag containing the full Unity project ZIP'
+        required: true
+        default: 'v0.7.0'
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Select the release tag
+        id: release
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            echo "tag=${GITHUB_EVENT_PATH}" >/dev/null
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="${{ inputs.tag }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download the full Unity project attached to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p input
+          gh release download "${{ steps.release.outputs.tag }}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "NoSignal_0.7_FULL_WEB_UPLOAD.zip" \
+            --dir input
+          unzip -q input/NoSignal_0.7_FULL_WEB_UPLOAD.zip -d input/unpacked
+          test -d input/unpacked/NoSignal/Assets
+          test -f input/unpacked/NoSignal/ProjectSettings/ProjectVersion.txt
+
+      - name: Restore the original full-resolution creature texture
+        shell: bash
+        run: |
+          set -euo pipefail
+          project="input/unpacked/NoSignal"
+          texture="$project/Assets/Resources/Creatures/Zombie/monster_LP_DefaultMaterial_Normal.png"
+          cat "${texture}.part01" "${texture}.part02" > "$texture"
+          echo "8bf8298bd919ea5ac4b8a4051e6b85a4d8450fbb7426ffe0803c59143afb99cf  $texture" | sha256sum --check
+          rm "${texture}.part01" "${texture}.part02"
+
+      - name: Build the Windows game with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: input/unpacked/NoSignal
+          unityVersion: auto
+          targetPlatform: StandaloneWindows64
+          buildName: NoSignal
+          buildsPath: build
+          buildMethod: BuildScript.BuildWindows
+
+      - name: Package the Windows game
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe="input/unpacked/NoSignal/build/Windows/NoSignal.exe"
+          if [ ! -f "$exe" ]; then
+            echo "NoSignal.exe was not found after the Unity build."
+            find input/unpacked/NoSignal -maxdepth 7 -type f -iname '*.exe' -print
+            exit 1
+          fi
+          output_dir="$(dirname "$exe")"
+          (cd "$output_dir" && zip -qr "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip" .)
+          test -s "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip"
+
+      - name: Save the build as a downloadable Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NoSignal-Windows-x64
+          path: NoSignal-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach the EXE package to this GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release upload "${{ steps.release.outputs.tag }}" \
+            NoSignal-Windows-x64.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
