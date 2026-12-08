@@ -1,4 +1,68 @@
-UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+name: NoSignal Windows EXE
+
+'on':
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build NoSignal for Windows x64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and locate the Unity project from Release v0.7.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p input/downloads input/unpacked input/project
+
+          gh release download v0.7.0 \
+            --repo "$GH_REPO" \
+            --pattern '*.zip' \
+            --dir input/downloads
+
+          shopt -s nullglob
+          archives=(input/downloads/*.zip)
+          if [[ ${#archives[@]} -eq 0 ]]; then
+            echo 'No ZIP release assets were downloaded from v0.7.0.'
+            exit 1
+          fi
+
+          found_project=''
+          for archive in "${archives[@]}"; do
+            extract_dir="input/unpacked/$(basename "$archive" .zip)"
+            mkdir -p "$extract_dir"
+            unzip -q "$archive" -d "$extract_dir"
+
+            while IFS= read -r -d '' version_file; do
+              candidate="${version_file%/ProjectSettings/ProjectVersion.txt}"
+              if [[ -f "$candidate/Packages/manifest.json" && -f "$candidate/Assets/Scripts/Editor/BuildScript.cs" ]]; then
+                found_project="$candidate"
+                break 2
+              fi
+            done < <(find "$extract_dir" -type f -path '*/ProjectSettings/ProjectVersion.txt' -print0)
+          done
+
+          if [[ -z "$found_project" ]]; then
+            echo 'Could not find a complete Unity project in the ZIP release assets.'
+            echo 'Expected ProjectSettings/ProjectVersion.txt, Packages/manifest.json, and Assets/Scripts/Editor/BuildScript.cs.'
+            exit 1
+          fi
+
+          cp -a "$found_project/." input/project/
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/input/project" >> "$GITHUB_ENV"
+          echo "Found Unity project in: $found_project"
+
+      - name: Build the Windows game with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
           projectPath: input/project
           unityVersion: auto
@@ -9,11 +73,11 @@ UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
-          EXE_PATH="$PROJECT_DIR/build/Windows/NoSignal.exe"
+          EXE_PATH="$(find "$PROJECT_DIR" -type f -iname 'NoSignal.exe' -print -quit)"
 
-          if [[ ! -f "$EXE_PATH" ]]; then
-            echo "NoSignal.exe was not found at $EXE_PATH"
-            find "$PROJECT_DIR" -type f -iname '*.exe' -print || true
+          if [[ -z "$EXE_PATH" ]]; then
+            echo 'NoSignal.exe was not found after the Unity build.'
+            find "$PROJECT_DIR" -maxdepth 8 -type f -iname '*.exe' -print || true
             exit 1
           fi
 
