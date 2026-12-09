@@ -1,24 +1,34 @@
-name: NoSignal Windows EXE
+name: Build NoSignal Windows EXE
 
 'on':
-  workflow_dispatch: {}
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   build-windows:
-    name: Build NoSignal for Windows x64
+    name: Build Windows 64-bit
     runs-on: ubuntu-latest
+
     steps:
-      - name: Download and locate the Unity project from Release v0.7.0
+      # Keep the Git repository at the Unity project root. GameCI runs Git
+      # version checks from projectPath, so the extracted Unity files are
+      # copied into this checked-out workspace (not into an unrelated folder).
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download the full Unity project from Release v0.7.0
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          mkdir -p input/downloads input/unpacked input/project
+
+          mkdir -p input/downloads input/unpacked
 
           gh release download v0.7.0 \
             --repo "$GH_REPO" \
@@ -28,7 +38,7 @@ jobs:
           shopt -s nullglob
           archives=(input/downloads/*.zip)
           if [[ ${#archives[@]} -eq 0 ]]; then
-            echo 'No ZIP release assets were downloaded from v0.7.0.'
+            echo 'No ZIP assets were found in Release v0.7.0.'
             exit 1
           fi
 
@@ -40,62 +50,78 @@ jobs:
 
             while IFS= read -r -d '' version_file; do
               candidate="${version_file%/ProjectSettings/ProjectVersion.txt}"
-              if [[ -f "$candidate/Packages/manifest.json" && -f "$candidate/Assets/Scripts/Editor/BuildScript.cs" ]]; then
+              if [[ -f "$candidate/Packages/manifest.json" && \
+                    -f "$candidate/Assets/Scripts/Editor/BuildScript.cs" ]]; then
                 found_project="$candidate"
                 break 2
               fi
-            done < <(find "$extract_dir" -type f -path '*/ProjectSettings/ProjectVersion.txt' -print0)
+            done < <(find "$extract_dir" -type f \
+              -path '*/ProjectSettings/ProjectVersion.txt' -print0)
           done
 
           if [[ -z "$found_project" ]]; then
-            echo 'Could not find a complete Unity project in the ZIP release assets.'
-            echo 'Expected ProjectSettings/ProjectVersion.txt, Packages/manifest.json, and Assets/Scripts/Editor/BuildScript.cs.'
+            echo 'A complete Unity project was not found in the ZIP Release assets.'
+            echo 'Required: ProjectSettings/ProjectVersion.txt, Packages/manifest.json, and Assets/Scripts/Editor/BuildScript.cs.'
             exit 1
           fi
 
-          cp -a "$found_project/." input/project/
-          echo "PROJECT_DIR=$GITHUB_WORKSPACE/input/project" >> "$GITHUB_ENV"
-          echo "Found Unity project in: $found_project"
+          # Copy the project into the checked-out repository root. Keep the
+          # workflow folder created by checkout; do not replace .github.
+          shopt -s dotglob nullglob
+          for item in "$found_project"/*; do
+            item_name="$(basename "$item")"
+            if [[ "$item_name" == '.github' || "$item_name" == '.git' ]]; then
+              continue
+            fi
+            cp -a "$item" "$GITHUB_WORKSPACE/"
+          done
 
-      - name: Build the Windows game with Unity
+          test -f ProjectSettings/ProjectVersion.txt
+          test -f Packages/manifest.json
+          test -f Assets/Scripts/Editor/BuildScript.cs
+
+          echo 'Unity project files are now at the repository root.'
+          echo "Unity editor version: $(sed -n 's/^m_EditorVersion: //p' ProjectSettings/ProjectVersion.txt)"
+          echo "Git repository root: $(git rev-parse --show-toplevel)"
+          echo "Is shallow repository: $(git rev-parse --is-shallow-repository)"
+
+      - name: Build Windows player with Unity
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          projectPath: input/project
-          unityVersion: auto
+          projectPath: .
+          unityVersion: 6000.0.23f1
           targetPlatform: StandaloneWindows64
           buildMethod: BuildScript.BuildWindows
-          versioning: Custom
-          version: '0.7.0'
+          versioning: None
 
-      - name: Package the Windows game
+      - name: Verify and package the Windows game
         shell: bash
         run: |
           set -euo pipefail
-          EXE_PATH="$(find "$PROJECT_DIR" -type f -iname 'NoSignal.exe' -print -quit)"
 
-          if [[ -z "$EXE_PATH" ]]; then
-            echo 'NoSignal.exe was not found after the Unity build.'
-            find "$PROJECT_DIR" -maxdepth 8 -type f -iname '*.exe' -print || true
+          EXE_PATH='build/Windows/NoSignal.exe'
+          if [[ ! -f "$EXE_PATH" ]]; then
+            echo "NoSignal.exe was not found at $EXE_PATH"
+            find build -maxdepth 8 -type f -iname '*.exe' -print 2>/dev/null || true
             exit 1
           fi
 
-          OUTPUT_DIR="$(dirname "$EXE_PATH")"
-          (cd "$OUTPUT_DIR" && zip -qr "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip" .)
+          (cd build/Windows && zip -qr "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip" .)
           test -s "$GITHUB_WORKSPACE/NoSignal-Windows-x64.zip"
 
-      - name: Upload the Windows build as an Actions artifact
+      - name: Upload Windows build as an Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NoSignal-Windows-x64
-          path: NoSignal-Windows-x64.zip
+          name: NoSignal-Windows-EXE
+          path: build/Windows/
           if-no-files-found: error
           retention-days: 14
 
-      - name: Attach the Windows build to Release v0.7.0
+      - name: Attach Windows build to Release v0.7.0
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
